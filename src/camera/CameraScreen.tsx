@@ -6,7 +6,7 @@ import {
 } from '@shopify/react-native-skia'
 import * as Haptics from 'expo-haptics'
 import { Asset, requestPermissionsAsync } from 'expo-media-library'
-import { useCallback, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -14,13 +14,13 @@ import {
   Text,
   View,
 } from 'react-native'
-import { useSharedValue } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePhotoOutput } from 'react-native-vision-camera'
 import { SkiaCamera } from 'react-native-vision-camera-skia'
+import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
 import { developPhoto } from '../engine/develop'
 import { FILM_EFFECT, packUniforms } from '../engine/filmShader'
-import { DEFAULT_STOCK, type FilmStock } from '../engine/stocks'
+import { DEFAULT_STOCK, STOCKS, type FilmStock } from '../engine/stocks'
 import { StockPicker } from '../ui/StockPicker'
 
 // One paint, reused for every preview frame.
@@ -32,17 +32,33 @@ export function CameraScreen() {
   const [busy, setBusy] = useState(false)
   const [lastSaved, setLastSaved] = useState<string | null>(null)
 
-  // The camera thread reads the current stock from here on every frame.
-  const stockSV = useSharedValue<FilmStock>(DEFAULT_STOCK)
+  // The camera thread runs in its own worklet runtime. A Synchronizable is the
+  // cross-runtime value it can read every frame (Reanimated shared values are
+  // not available there). We share the stock's index, plus a film on/off flag.
+  const stockIndex = useMemo(
+    () => createSynchronizable<number>(STOCKS.indexOf(DEFAULT_STOCK)),
+    [],
+  )
+  const filmOn = useMemo(() => createSynchronizable<boolean>(true), [])
+  const [filmEnabled, setFilmEnabled] = useState(true)
+
+  // Diagnostics: frames received and the first preview error, shown on screen.
+  const [frames, setFrames] = useState(0)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const onFramesTick = useCallback((n: number) => setFrames(n), [])
+  const onPreviewError = useCallback(
+    (msg: string) => setPreviewError((prev) => prev ?? msg),
+    [],
+  )
 
   const photoOutput = usePhotoOutput({ qualityPrioritization: 'quality' })
 
   const onSelectStock = useCallback(
     (next: FilmStock) => {
       setStock(next)
-      stockSV.value = next
+      stockIndex.setBlocking(STOCKS.indexOf(next))
     },
-    [stockSV],
+    [stockIndex],
   )
 
   const onShutter = useCallback(async () => {
@@ -81,25 +97,39 @@ export function CameraScreen() {
         outputs={[photoOutput]}
         onFrame={(frame, render) => {
           'worklet'
-          const current = stockSV.value
-          const uniforms = packUniforms(
-            current,
-            frame.width,
-            frame.height,
-            frame.timestamp,
-          )
+          const g = globalThis as unknown as { __emulsionFrames?: number }
+          const count = (g.__emulsionFrames ?? 0) + 1
+          g.__emulsionFrames = count
+          if (count % 30 === 1) scheduleOnRN(onFramesTick, count)
+
+          const useFilm = filmOn.getDirty()
+          const current = STOCKS[stockIndex.getDirty()] ?? STOCKS[0]
+          const width = frame.width
+          const height = frame.height
+          const time = frame.timestamp
           render(({ canvas, frameTexture }) => {
-            const imageShader = frameTexture.makeShaderOptions(
-              TileMode.Clamp,
-              TileMode.Clamp,
-              FilterMode.Linear,
-              MipmapMode.None,
-            )
-            const shader = FILM_EFFECT.makeShaderWithChildren(uniforms, [
-              imageShader,
-            ])
-            previewPaint.setShader(shader)
-            canvas.drawImage(frameTexture, 0, 0, previewPaint)
+            if (!useFilm) {
+              canvas.drawImage(frameTexture, 0, 0)
+              return
+            }
+            try {
+              const imageShader = frameTexture.makeShaderOptions(
+                TileMode.Clamp,
+                TileMode.Clamp,
+                FilterMode.Linear,
+                MipmapMode.None,
+              )
+              const shader = FILM_EFFECT.makeShaderWithChildren(
+                packUniforms(current, width, height, time),
+                [imageShader],
+              )
+              previewPaint.setShader(shader)
+              canvas.drawImage(frameTexture, 0, 0, previewPaint)
+            } catch (e) {
+              // Never leave the preview black: draw the plain frame instead.
+              canvas.drawImage(frameTexture, 0, 0)
+              scheduleOnRN(onPreviewError, String(e))
+            }
           })
           frame.dispose()
         }}
@@ -110,6 +140,24 @@ export function CameraScreen() {
         <Text style={styles.stockLabel}>
           {stock.name} · {stock.note}
         </Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            const next = !filmEnabled
+            setFilmEnabled(next)
+            filmOn.setBlocking(next)
+          }}
+          style={styles.debugPill}
+        >
+          <Text style={styles.debugText}>
+            Film {filmEnabled ? 'on' : 'off'} · frames {frames}
+          </Text>
+        </Pressable>
+        {previewError ? (
+          <Text style={styles.errorText} selectable>
+            Preview error: {previewError}
+          </Text>
+        ) : null}
       </View>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 20 }]}>
@@ -156,6 +204,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 4,
     fontWeight: '500',
+  },
+  debugPill: {
+    marginTop: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
+  debugText: { color: 'rgba(255,255,255,0.75)', fontSize: 11 },
+  errorText: {
+    color: '#ffb4a8',
+    fontSize: 11,
+    paddingHorizontal: 24,
+    textAlign: 'center',
   },
   stockLabel: {
     color: 'rgba(255,255,255,0.7)',

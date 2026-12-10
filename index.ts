@@ -1,8 +1,33 @@
-import { registerRootComponent } from 'expo';
+import { registerRootComponent } from 'expo'
+import { createElement, type ComponentType } from 'react'
+import { ScrollView, Text } from 'react-native'
 
-import App from './App';
+// Load the app inside try/catch: if a native module throws while the app is
+// starting, show the error instead of a black screen.
+let Root: ComponentType
+try {
+  Root = (require('./App') as { default: ComponentType }).default
+} catch (e) {
+  const message =
+    e instanceof Error ? `${e.name}: ${e.message}\n\n${e.stack ?? ''}` : String(e)
+  Root = () =>
+    createElement(
+      ScrollView,
+      {
+        style: { flex: 1, backgroundColor: '#1a0f0f' },
+        contentContainerStyle: { padding: 24, paddingTop: 64 },
+      },
+      createElement(
+        Text,
+        { style: { color: '#fff', fontSize: 20, marginBottom: 12 } },
+        'Startup error',
+      ),
+      createElement(
+        Text,
+        { style: { color: '#ffb4a8', fontSize: 12 }, selectable: true },
+        message,
+      ),
+    )
+}
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
-registerRootComponent(App);
+registerRootComponent(Root)
