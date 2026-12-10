@@ -1,0 +1,53 @@
+# Publishes an over-the-air update on every push to main, so JS changes reach
+# the installed app in about 2 minutes (reopen the app to get them).
+# Native changes (new native packages) still need a new APK; bump "version"
+# in app.json when you add one, so old builds don't receive incompatible code.
+name: OTA update
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ota-update
+  cancel-in-progress: true
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Skip until EXPO_TOKEN and the EAS project link exist
+        id: ready
+        run: |
+          if [ -n "$EXPO_TOKEN" ] && node -e 'process.exit(require("./app.json").expo.extra?.eas?.projectId ? 0 : 1)'; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Not set up yet (needs the EXPO_TOKEN secret and a first APK build). Skipping."
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install JS dependencies
+        if: steps.ready.outputs.ok == 'true'
+        run: npm ci
+
+      - name: Publish update to the main channel
+        if: steps.ready.outputs.ok == 'true'
+        env:
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message || 'Manual update' }}
+        run: |
+          npx eas-cli@latest update \
+            --branch main \
+            --platform android \
+            --message "${COMMIT_MESSAGE%%$'\n'*}" \
+            --non-interactive

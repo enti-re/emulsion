@@ -9,6 +9,7 @@ import {
 import { ScrollView, StyleSheet, Text } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { PermissionGate } from './src/camera/PermissionGate'
+import { useLiveUpdates } from './src/useLiveUpdates'
 
 /**
  * The camera screen is loaded lazily, so if a native module fails while it
@@ -73,6 +74,7 @@ function CameraRoute() {
 
 export default function App() {
   const [fatal, setFatal] = useState<string | null>(null)
+  useLiveUpdates()
 
   // Show uncaught JS errors on screen instead of a silent black screen.
   useEffect(() => {

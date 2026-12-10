@@ -73,15 +73,24 @@ Not checked yet (do these first on the phone):
 4. Paywall: one-time unlock via RevenueCat (works on both stores).
 5. Video with a film stock, then the iOS release.
 
-## Install on your Pixel from GitHub
+## Getting builds onto your Pixel automatically
 
-Every push to `main` runs `.github/workflows/android-apk.yml`, which builds a
-release APK (about 15–20 minutes) and attaches it to a GitHub Release.
+Two pipelines run on every push to `main`:
 
-1. On your Pixel, open the repo's **Releases** page and download the latest `emulsion-N.apk`.
-2. When Android asks, allow your browser to install unknown apps.
-3. Open the APK and install. Later builds install over the top.
+| Workflow | What it ships | Time | How it reaches the phone |
+|---|---|---|---|
+| `android-apk.yml` | A full APK (native + JS) | ~15–20 min | Obtainium installs new GitHub Releases |
+| `ota-update.yml` | JS-only update via EAS Update | ~2 min | The app checks on open and reloads itself |
 
-This APK is signed with a debug key, which is fine for testing on your own
-phone. The Play Store needs a proper upload key (set it up before the first
-store release).
+**Obtainium:** install it on the Pixel, tap *Add app*, paste
+`https://github.com/enti-re/emulsion`, and turn on *Include prereleases*.
+
+**Over-the-air updates:** add an Expo access token as the repo secret
+`EXPO_TOKEN`. The next APK build links the app to an EAS project, commits the
+link to `app.json`, and from then on every push also publishes an update.
+
+When you add a native package, bump `version` in `app.json`. Updates only go
+to builds with the same version, so an old APK never gets code it can't run.
+
+The APK is signed with a debug key: fine for testing on your own phone. The
+Play Store needs a proper upload key, so set one up before the first store release.

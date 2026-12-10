@@ -16,7 +16,9 @@
     },
     "android": {
       "package": "com.emulsion.camera",
-      "permissions": ["android.permission.CAMERA"],
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#0b0b0b",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -32,7 +34,18 @@
         {
           "savePhotosPermission": "Emulsion saves your developed photos to your library."
         }
-      ]
-    ]
+      ],
+      "expo-updates"
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "checkAutomatically": "NEVER",
+      "fallbackToCacheTimeout": 0,
+      "requestHeaders": {
+        "expo-channel-name": "main"
+      }
+    }
   }
 }
