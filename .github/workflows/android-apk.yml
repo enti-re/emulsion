@@ -1,0 +1,61 @@
+# Builds an installable Android APK on every push to main and attaches it to a
+# GitHub Release, so you can download and install it straight on your Pixel.
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Generate native Android project
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Build release APK (Pixel = arm64 only, faster build)
+        working-directory: android
+        env:
+          GRADLE_OPTS: -Xmx4g
+        run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk emulsion-${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emulsion-apk
+          path: emulsion-${{ github.run_number }}.apk
+
+      - name: Publish as a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Emulsion build ${{ github.run_number }}
+          prerelease: true
+          files: emulsion-${{ github.run_number }}.apk
+          body: |
+            Test build from commit ${{ github.sha }}.
+            On your Pixel: open this page, download the APK, and allow installs from your browser when asked.

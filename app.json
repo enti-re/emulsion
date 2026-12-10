@@ -1,25 +1,38 @@
 {
   "expo": {
-    "name": "emulsion",
+    "name": "Emulsion",
     "slug": "emulsion",
-    "version": "1.0.0",
+    "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0b0b",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.emulsion.camera",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Emulsion uses the camera to shoot photos on film."
+      }
     },
     "android": {
+      "package": "com.emulsion.camera",
+      "permissions": ["android.permission.CAMERA"],
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0b0b0b",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
     },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    }
+    "plugins": [
+      "expo-dev-client",
+      [
+        "expo-media-library",
+        {
+          "savePhotosPermission": "Emulsion saves your developed photos to your library."
+        }
+      ]
+    ]
   }
 }
