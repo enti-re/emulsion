@@ -6,7 +6,7 @@ import {
 } from '@shopify/react-native-skia'
 import * as Haptics from 'expo-haptics'
 import { Asset, requestPermissionsAsync } from 'expo-media-library'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { usePhotoOutput } from 'react-native-vision-camera'
+import { Camera, usePhotoOutput } from 'react-native-vision-camera'
 import { SkiaCamera } from 'react-native-vision-camera-skia'
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
 import { developPhoto } from '../engine/develop'
@@ -51,7 +51,31 @@ export function CameraScreen() {
     [],
   )
 
-  const photoOutput = usePhotoOutput({ qualityPrioritization: 'quality' })
+  // 'film' = live film preview drawn with Skia. 'plain' = the phone's native
+  // camera preview (film is still applied when the photo is developed).
+  const [previewMode, setPreviewMode] = useState<'film' | 'plain'>('film')
+  const [cameraStatus, setCameraStatus] = useState('starting')
+  const [notice, setNotice] = useState<string | null>(null)
+  const onCameraStarted = useCallback(() => setCameraStatus('running'), [])
+  const onCameraError = useCallback(
+    (e: Error) => setCameraStatus(`error: ${e.message}`),
+    [],
+  )
+
+  // If the live film preview delivers no frames, fall back to the native
+  // preview so the camera always opens.
+  useEffect(() => {
+    if (previewMode !== 'film' || frames > 0) return
+    const timer = setTimeout(() => {
+      setPreviewMode('plain')
+      setNotice(
+        "Live film preview didn't start, so this is the plain camera. Film is still applied to your photos.",
+      )
+    }, 5000)
+    return () => clearTimeout(timer)
+  }, [previewMode, frames])
+
+  const photoOutput = usePhotoOutput({})
 
   const onSelectStock = useCallback(
     (next: FilmStock) => {
@@ -79,9 +103,11 @@ export function CameraScreen() {
         await Asset.create(uri)
         setLastSaved(stock.name)
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)
+      } else {
+        setNotice('Allow photo access in Settings so Emulsion can save your shots.')
       }
     } catch (e) {
-      console.error('Capture failed', e)
+      setNotice(`Capture failed: ${e instanceof Error ? e.message : String(e)}`)
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error)
     } finally {
       setBusy(false)
@@ -90,50 +116,63 @@ export function CameraScreen() {
 
   return (
     <View style={styles.root}>
-      <SkiaCamera
-        style={styles.preview}
-        device="back"
-        isActive={true}
-        outputs={[photoOutput]}
-        onFrame={(frame, render) => {
-          'worklet'
-          const g = globalThis as unknown as { __emulsionFrames?: number }
-          const count = (g.__emulsionFrames ?? 0) + 1
-          g.__emulsionFrames = count
-          if (count % 30 === 1) scheduleOnRN(onFramesTick, count)
+      {previewMode === 'film' ? (
+        <SkiaCamera
+          style={styles.preview}
+          device="back"
+          isActive={true}
+          outputs={[photoOutput]}
+          onStarted={onCameraStarted}
+          onError={onCameraError}
+          onFrame={(frame, render) => {
+            'worklet'
+            const g = globalThis as unknown as { __emulsionFrames?: number }
+            const count = (g.__emulsionFrames ?? 0) + 1
+            g.__emulsionFrames = count
+            if (count % 30 === 1) scheduleOnRN(onFramesTick, count)
 
-          const useFilm = filmOn.getDirty()
-          const current = STOCKS[stockIndex.getDirty()] ?? STOCKS[0]
-          const width = frame.width
-          const height = frame.height
-          const time = frame.timestamp
-          render(({ canvas, frameTexture }) => {
-            if (!useFilm) {
-              canvas.drawImage(frameTexture, 0, 0)
-              return
-            }
-            try {
-              const imageShader = frameTexture.makeShaderOptions(
-                TileMode.Clamp,
-                TileMode.Clamp,
-                FilterMode.Linear,
-                MipmapMode.None,
-              )
-              const shader = FILM_EFFECT.makeShaderWithChildren(
-                packUniforms(current, width, height, time),
-                [imageShader],
-              )
-              previewPaint.setShader(shader)
-              canvas.drawImage(frameTexture, 0, 0, previewPaint)
-            } catch (e) {
-              // Never leave the preview black: draw the plain frame instead.
-              canvas.drawImage(frameTexture, 0, 0)
-              scheduleOnRN(onPreviewError, String(e))
-            }
-          })
-          frame.dispose()
-        }}
-      />
+            const useFilm = filmOn.getDirty()
+            const current = STOCKS[stockIndex.getDirty()] ?? STOCKS[0]
+            const width = frame.width
+            const height = frame.height
+            const time = frame.timestamp
+            render(({ canvas, frameTexture }) => {
+              if (!useFilm) {
+                canvas.drawImage(frameTexture, 0, 0)
+                return
+              }
+              try {
+                const imageShader = frameTexture.makeShaderOptions(
+                  TileMode.Clamp,
+                  TileMode.Clamp,
+                  FilterMode.Linear,
+                  MipmapMode.None,
+                )
+                const shader = FILM_EFFECT.makeShaderWithChildren(
+                  packUniforms(current, width, height, time),
+                  [imageShader],
+                )
+                previewPaint.setShader(shader)
+                canvas.drawImage(frameTexture, 0, 0, previewPaint)
+              } catch (e) {
+                // Never leave the preview black: draw the plain frame instead.
+                canvas.drawImage(frameTexture, 0, 0)
+                scheduleOnRN(onPreviewError, String(e))
+              }
+            })
+            frame.dispose()
+          }}
+        />
+      ) : (
+        <Camera
+          style={styles.preview}
+          device="back"
+          isActive={true}
+          outputs={[photoOutput]}
+          onStarted={onCameraStarted}
+          onError={onCameraError}
+        />
+      )}
 
       <View style={[styles.top, { paddingTop: insets.top + 12 }]}>
         <Text style={styles.brand}>EMULSION</Text>
@@ -142,17 +181,31 @@ export function CameraScreen() {
         </Text>
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel="Switch preview mode"
           onPress={() => {
-            const next = !filmEnabled
-            setFilmEnabled(next)
-            filmOn.setBlocking(next)
+            // Cycle: film preview → plain Skia preview → native preview.
+            if (previewMode === 'plain') {
+              setPreviewMode('film')
+              setFilmEnabled(true)
+              filmOn.setBlocking(true)
+              setNotice(null)
+            } else if (filmEnabled) {
+              setFilmEnabled(false)
+              filmOn.setBlocking(false)
+            } else {
+              setPreviewMode('plain')
+            }
           }}
           style={styles.debugPill}
         >
           <Text style={styles.debugText}>
-            Film {filmEnabled ? 'on' : 'off'} · frames {frames}
+            {previewMode === 'plain'
+              ? 'Native preview'
+              : `Film preview ${filmEnabled ? 'on' : 'off'} · frames ${frames}`}
+            {` · camera ${cameraStatus}`}
           </Text>
         </Pressable>
+        {notice ? <Text style={styles.noticeText}>{notice}</Text> : null}
         {previewError ? (
           <Text style={styles.errorText} selectable>
             Preview error: {previewError}
@@ -213,6 +266,12 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
   debugText: { color: 'rgba(255,255,255,0.75)', fontSize: 11 },
+  noticeText: {
+    color: 'rgba(255,255,255,0.8)',
+    fontSize: 12,
+    paddingHorizontal: 32,
+    textAlign: 'center',
+  },
   errorText: {
     color: '#ffb4a8',
     fontSize: 11,
