@@ -15,13 +15,15 @@ import {
   View,
 } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Camera, usePhotoOutput } from 'react-native-vision-camera'
+import { Camera, usePhotoOutput, useCameraDevice } from 'react-native-vision-camera'
 import { SkiaCamera } from 'react-native-vision-camera-skia'
 import { createSynchronizable, scheduleOnRN } from 'react-native-worklets'
 import { developPhoto } from '../engine/develop'
 import { FILM_EFFECT, packUniforms } from '../engine/filmShader'
 import { DEFAULT_STOCK, STOCKS, type FilmStock } from '../engine/stocks'
 import { StockPicker } from '../ui/StockPicker'
+import { ZoomControls } from '../ui/ZoomControls'
+import { useZoom } from './useZoom'
 
 // One paint, reused for every preview frame.
 const previewPaint = Skia.Paint()
@@ -77,6 +79,10 @@ export function CameraScreen() {
 
   const photoOutput = usePhotoOutput({})
 
+  const device = useCameraDevice('back')
+  const { zoom, label: zoomLabel, presets, setPreset, pinchHandlers } =
+    useZoom(device)
+
   const onSelectStock = useCallback(
     (next: FilmStock) => {
       setStock(next)
@@ -119,7 +125,8 @@ export function CameraScreen() {
       {previewMode === 'film' ? (
         <SkiaCamera
           style={styles.preview}
-          device="back"
+          device={device ?? 'back'}
+          zoom={zoom}
           isActive={true}
           outputs={[photoOutput]}
           onStarted={onCameraStarted}
@@ -166,13 +173,17 @@ export function CameraScreen() {
       ) : (
         <Camera
           style={styles.preview}
-          device="back"
+          device={device ?? 'back'}
+          zoom={zoom}
           isActive={true}
           outputs={[photoOutput]}
           onStarted={onCameraStarted}
           onError={onCameraError}
         />
       )}
+
+      {/* Pinch anywhere on the preview to zoom. */}
+      <View style={styles.preview} {...pinchHandlers} />
 
       <View style={[styles.top, { paddingTop: insets.top + 12 }]}>
         <Text style={styles.brand}>EMULSION</Text>
@@ -214,6 +225,11 @@ export function CameraScreen() {
       </View>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 20 }]}>
+        <ZoomControls
+          presets={presets}
+          value={zoomLabel}
+          onSelect={setPreset}
+        />
         <StockPicker selected={stock} onSelect={onSelectStock} />
         <View style={styles.controls}>
           <Text style={styles.saved} numberOfLines={1}>
